@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DropShare – Account</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;800&family=Public+Sans:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><a class="logo" href="./">DropShare</a></header>
+<main><div class="panel" id="box" style="max-width:460px;margin:2rem auto"><p class="muted">Checking your link…</p></div></main>
+<footer>DropShare connects blood donors with people who need them.</footer>
+<script type="module">
+import * as C from "./firebase-config.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, applyActionCode, verifyPasswordResetCode, confirmPasswordReset } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+const auth = getAuth(initializeApp(C.default)), q = new URLSearchParams(location.search);
+const mode = q.get("mode"), code = q.get("oobCode"), box = document.getElementById("box");
+// Only continue to pages on this same site.
+const cont = (() => { try { const u = new URL(q.get("continueUrl")); return u.origin === location.origin ? u.href : "./"; } catch (e) { return "./"; } })();
+const GO = `<a class="btn" id="go" href="./">Open DropShare</a>`;
+const show = (title, text, extra = "") => { box.innerHTML = `<h2></h2><p></p>${extra}`; box.querySelector("h2").textContent = title; box.querySelector("p").textContent = text; const g = document.getElementById("go"); if (g) g.href = cont; };
+const msg = e => ({ "auth/expired-action-code": "This link has expired. Please request a new one from the app.", "auth/invalid-action-code": "This link was already used or is not valid. If you already verified, just open the app." }[e.code] || e.message);
+
+(async () => {
+  if (!code) return show("Nothing to do here", "Open the link from your email, or go back to the app.", GO);
+  try {
+    if (mode === "verifyEmail") {
+      await applyActionCode(auth, code);
+      show("Email verified", "Thank you. Your email is confirmed, so you can now view contact details, pledge to donate and post blood requests.", GO);
+    } else if (mode === "resetPassword") {
+      const email = await verifyPasswordResetCode(auth, code);
+      box.innerHTML = `<h2>Choose a new password</h2><p class="muted" id="who"></p><form id="f" class="fm"><label>New password<input id="p" type="password" minlength="6" required autocomplete="new-password"></label><p id="e" class="err" role="alert"></p><button class="btn">Save password</button></form>`;
+      document.getElementById("who").textContent = "For " + email;
+      document.getElementById("f").onsubmit = async ev => {
+        ev.preventDefault();
+        try { await confirmPasswordReset(auth, code, document.getElementById("p").value); show("Password updated", "You can now sign in with your new password.", GO); }
+        catch (x) { document.getElementById("e").textContent = msg(x); }
+      };
+    } else show("Link not supported", "Please use the app to request a new link.", GO);
+  } catch (e) { show("There is a problem with this link", msg(e), GO); }
+})();
+</script>
+</body>
+</html>
