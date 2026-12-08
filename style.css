@@ -44,3 +44,10 @@ dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);co
 .badge{display:inline-block;background:var(--straw);border-radius:99px;padding:.1rem .7rem;margin:.1rem}
 table{border-collapse:collapse;width:100%}td,th{border:1px solid var(--line);padding:.35rem;text-align:center}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.who{display:flex;align-items:center;gap:.4rem;text-decoration:none;color:var(--ink)}
+.av{display:grid;place-items:center;width:2rem;height:2rem;border-radius:50%;background:var(--straw);font:800 1rem "Bricolage Grotesque",sans-serif}
+.who .bg{min-width:0;font-size:.85rem;padding:0 .5rem}
+.det{margin-top:.4rem;padding-top:.4rem;border-top:1px dashed var(--line)}.det:empty{display:none}
+.tag.match{background:#cfe9d4;color:#12391c}
+@media(prefers-color-scheme:dark){.tag.match{background:#1f4a2a;color:#d6f3dc}}
+@media(max-width:560px){.nm{display:none}}
