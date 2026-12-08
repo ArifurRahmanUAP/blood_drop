@@ -88,6 +88,7 @@ app.onclick = async e => {
       if (a == "det") { shown[id] = detHTML[c](await priv(c, id)); b.nextElementSibling.innerHTML = shown[id]; b.remove(); }
       else if (a == "toggle") {
         if (f == "donors" && !prof) { toast("Complete your profile first."); location.hash = "me"; return; }
+        if (f == "donors" && !on && !TO[prof.group].includes(b.dataset.g)) return toast(`${prof.group} can’t donate to ${b.dataset.g}.`);
         if (f == "donors" && !on && !eligible(prof)) return toast(`You can donate again on ${nextDate(prof)}`);
         await updateDoc(ref, { [f]: on ? arrayRemove(me.uid) : arrayUnion(me.uid) });
       } else if (a == "done") await updateDoc(ref, { status: "fulfilled" });
@@ -120,9 +121,10 @@ const rs = (a, b) => (a.status == "fulfilled") - (b.status == "fulfilled") || mt
 const reqCard = r => {
   const mine = me && r.ownerId == me.uid, pl = me && (r.donors || []).includes(me.uid), d = `data-id="${r.id}" data-c="requests"`;
   const m = prof?.group && r.status == "open" && TO[prof.group].includes(r.group);
+  const bad = prof?.group && r.status == "open" && !pl && !TO[prof.group].includes(r.group);
   return `<article class="card ${esc(r.status)}"><div class="row">${badge(esc(r.group))}<span class="tag ${esc(r.urgency)}">${esc(r.urgency)}</span>${m ? `<span class="tag match">You can help</span>` : ""}${same(r.city, prof?.city) ? `<span class="tag">Your city</span>` : ""}</div>
   <p>${esc(r.units)} unit(s) needed in <b>${esc(r.city)}</b><br>By ${esc(r.needBy || "as soon as possible")}</p>
-  <div class="row">${r.status == "open" ? `<button class="btn sm" data-a="toggle" data-f="donors" ${pl ? 'data-on="1"' : ""} ${d}>${pl ? "Withdraw pledge" : "I can donate"}</button>` : "<b>Fulfilled</b>"}<span class="muted">${(r.donors || []).length} pledged</span>
+  <div class="row">${r.status == "open" ? `<button class="btn sm" data-a="toggle" data-f="donors" data-g="${esc(r.group)}" ${pl ? 'data-on="1"' : ""} ${bad ? "disabled" : ""} ${d}>${pl ? "Withdraw pledge" : bad ? "Not a match" : "I can donate"}</button>` : "<b>Fulfilled</b>"}<span class="muted">${(r.donors || []).length} pledged${bad ? ` · your group ${esc(prof.group)} can’t give to ${esc(r.group)}` : ""}</span>
   <button class="btn sm ghost" data-a="share" data-t="${esc(`${r.group} blood needed in ${r.city}.`)}">Share</button></div>
   ${detBtn("requests", r.id)}
   ${mine ? `<div class="row">${r.status == "open" ? `<button class="link" data-a="done" ${d}>Mark fulfilled</button>` : ""}<button class="link" data-a="del" ${d}>Delete</button></div>` : ""}</article>`;
