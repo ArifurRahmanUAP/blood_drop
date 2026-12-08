@@ -1,6 +1,6 @@
 import * as C from "./firebase-config.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, signOut, sendPasswordResetEmail, sendEmailVerification } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, query, where, orderBy, limit, onSnapshot, arrayUnion, arrayRemove, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 import { getMessaging, getToken, deleteToken, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
@@ -57,16 +57,29 @@ const stream = (col, ord, cb) => unsub.push(onSnapshot(query(collection(db, col)
 const fillSignin = () => document.querySelectorAll("#si").forEach(b => b.onclick = () => needLogin(null));
 
 // ---------- auth + header ----------
-const errMsg = e => ({ "auth/invalid-credential": "Wrong email or password.", "auth/email-already-in-use": "That email already has an account. Sign in instead.", "auth/weak-password": "Use at least 6 characters.", "auth/invalid-email": "Enter a valid email.", "auth/missing-password": "Enter your password.", "auth/popup-closed-by-user": "Sign-in was cancelled.", "auth/unauthorized-domain": "Add this site's domain under Firebase → Authentication → Settings → Authorized domains." }[e.code] || e.message);
+const errMsg = e => ({ "auth/invalid-credential": "Wrong email or password.", "auth/email-already-in-use": "That email already has an account. Sign in instead.", "auth/weak-password": "Use at least 6 characters.", "auth/invalid-email": "Enter a valid email.", "auth/too-many-requests": "Too many attempts. Wait a few minutes and try again.", "auth/missing-password": "Enter your password.", "auth/popup-closed-by-user": "Sign-in was cancelled.", "auth/unauthorized-domain": "Add this site's domain under Firebase → Authentication → Settings → Authorized domains." }[e.code] || e.message);
 const run = async f => { try { await f(); $("#auth").close(); } catch (e) { $("#aerr").textContent = errMsg(e); } };
 $("#af").onsubmit = e => { e.preventDefault(); run(() => signInWithEmailAndPassword(auth, $("#em").value, $("#pw").value)); };
-$("#up").onclick = () => run(() => createUserWithEmailAndPassword(auth, $("#em").value, $("#pw").value));
+$("#up").onclick = () => run(async () => { const c = await createUserWithEmailAndPassword(auth, $("#em").value, $("#pw").value); await sendEmailVerification(c.user, { url: location.origin + location.pathname }); toast("Verification email sent. Check your inbox and spam folder."); });
 $("#go").onclick = () => run(() => signInWithPopup(auth, new GoogleAuthProvider()));
 $("#cl").onclick = () => { after = null; $("#auth").close(); };
 $("#fp").onclick = async () => { try { await sendPasswordResetEmail(auth, $("#em").value); $("#aerr").textContent = "Reset email sent."; } catch (e) { $("#aerr").textContent = "Enter your email first."; } };
 
+function banner() {
+  const b = $("#vbar"); if (!me || me.emailVerified) { b.hidden = true; return; }
+  b.hidden = false;
+  b.innerHTML = `Verify your email to see contact details and post requests. We sent a link to <b>${esc(me.email)}</b>. <button class="link" id="rs">Resend</button> <button class="link" id="ck">I've verified</button>`;
+  $("#rs").onclick = async () => { try { await sendEmailVerification(me, { url: location.origin + location.pathname }); toast("Verification email sent. Check spam too."); } catch (e) { toast(errMsg(e)); } };
+  $("#ck").onclick = async () => { await refreshVerified(); if (!me.emailVerified) toast("Not verified yet. Open the link in your email first."); };
+}
+async function refreshVerified() {
+  if (!me || me.emailVerified) return;
+  try { await me.reload(); } catch (e) { return; }
+  if (me.emailVerified) { await me.getIdToken(true); header(); route(); toast("Email verified. Thank you!"); }
+}
+addEventListener("focus", refreshVerified);
 function header() {
-  const el = $("#acct"); $("#navme").hidden = !me;
+  const el = $("#acct"); $("#navme").hidden = !me; banner();
   if (!me) { el.innerHTML = `<button class="btn sm" id="login">Sign in</button>`; $("#login").onclick = () => needLogin(null); return; }
   const n = prof?.name || me.displayName || me.email;
   el.innerHTML = `<a class="who" href="#me" title="My profile"><span class="av">${esc(n[0].toUpperCase())}</span><span class="nm">${esc(n.split(" ")[0])}</span>${prof?.group ? badge(esc(prof.group)) : ""}</a><button class="btn sm ghost" id="logout">Sign out</button>`;
@@ -105,11 +118,12 @@ const detHTML = {
   camps: d => `<p><b>${esc(d.place)}</b></p>${d.note ? `<p class="muted">${esc(d.note)}</p>` : ""}`,
   users: d => `<div class="row">${contact(d.phone)}</div>`
 };
-const detBtn = (c, id) => shown[id] ? `<div class="det">${shown[id]}</div>` : `<button class="btn sm ghost" data-a="det" data-c="${c}" data-id="${id}">${me ? "View details" : "Sign in to view details"}</button><div class="det"></div>`;
+const detBtn = (c, id) => shown[id] ? `<div class="det">${shown[id]}</div>` : `<button class="btn sm ghost" data-a="det" data-c="${c}" data-id="${id}">${me ? (me.emailVerified ? "View details" : "Verify email to view details") : "Sign in to view details"}</button><div class="det"></div>`;
 app.onclick = async e => {
   const b = e.target.closest("[data-a]"); if (!b) return;
   const { a, c, id, f, on } = b.dataset, ref = doc(db, c || "requests", id || "x");
   const act = async () => {
+    if (!me.emailVerified) return toast("Verify your email first. Check your inbox and spam folder.");
     try {
       if (a == "det") { shown[id] = detHTML[c](await priv(c, id)); b.nextElementSibling.innerHTML = shown[id]; b.remove(); }
       else if (a == "toggle") {
@@ -158,11 +172,11 @@ const reqCard = r => {
 function requests() {
   const p = prof || {};
   app.innerHTML = `<div class="bar"><h2>Blood requests</h2><div class="row"><select id="fg" style="width:auto"><option value="">All groups</option>${opts(G)}</select>${p.group ? `<label class="row"><input type="checkbox" id="fm"> Only ones I can help</label>` : ""}</div></div>
-  ${me ? `<details class="panel"><summary>Post a request</summary><form id="rf" class="fm">
+  ${me?.emailVerified ? `<details class="panel"><summary>Post a request</summary><form id="rf" class="fm">
   ${inp("patient", "Patient name", "text", "required maxlength=80")}${sel("group", "Blood group needed", G)}${inp("units", "Units", "number", "min=1 max=20 value=1 required")}
   ${inp("hospital", "Hospital", "text", "required maxlength=100")}${inp("city", "City", "text", `required maxlength=60 value="${esc(p.city)}"`)}${inp("phone", "Contact phone", "tel", "required")}
   ${inp("needBy", "Needed by", "date", `min="${today()}"`)}${sel("urgency", "Urgency", ["normal", "urgent", "critical"], "normal")}
-  <label>Notes<textarea name="note" maxlength="300"></textarea></label><button class="btn">Post request</button></form></details>` : `<p class="panel">Need blood? <button class="link" id="si">Sign in</button> to post a request.</p>`}<div id="list" class="grid"></div>`;
+  <label>Notes<textarea name="note" maxlength="300"></textarea></label><button class="btn">Post request</button></form></details>` : me ? `<p class="panel">Verify your email to post a request.</p>` : `<p class="panel">Need blood? <button class="link" id="si">Sign in</button> to post a request.</p>`}<div id="list" class="grid"></div>`;
   let all = [];
   const draw = () => { const g = $("#fg").value, m = $("#fm")?.checked; $("#list").innerHTML = all.filter(r => (!g || r.group == g) && (!m || TO[p.group].includes(r.group))).sort(rs).map(reqCard).join("") || `<p class="muted">No requests found.</p>`; };
   $("#fg").onchange = draw; if ($("#fm")) $("#fm").onchange = draw;
@@ -193,9 +207,9 @@ async function donors() {
 
 // ---------- camps ----------
 function camps() {
-  app.innerHTML = `<h2>Donation camps</h2>${me ? `<details class="panel"><summary>Organise a camp</summary><form id="cf" class="fm">
+  app.innerHTML = `<h2>Donation camps</h2>${me?.emailVerified ? `<details class="panel"><summary>Organise a camp</summary><form id="cf" class="fm">
   ${inp("title", "Camp name", "text", "required maxlength=80")}${inp("date", "Date", "date", `min="${today()}" required`)}${inp("place", "Venue", "text", "required maxlength=100")}${inp("city", "City", "text", `required maxlength=60 value="${esc(prof?.city)}"`)}
-  <label>Details<textarea name="note" maxlength="300"></textarea></label><button class="btn">Publish camp</button></form></details>` : `<p class="panel">Want to organise or join a camp? <button class="link" id="si">Sign in</button></p>`}<div id="cl" class="grid"></div>`;
+  <label>Details<textarea name="note" maxlength="300"></textarea></label><button class="btn">Publish camp</button></form></details>` : me ? `<p class="panel">Verify your email to organise a camp.</p>` : `<p class="panel">Want to organise or join a camp? <button class="link" id="si">Sign in</button></p>`}<div id="cl" class="grid"></div>`;
   if ($("#cf")) $("#cf").onsubmit = async e => {
     e.preventDefault(); const f = e.target, d = Object.fromEntries(new FormData(f));
     try { const r = await addDoc(collection(db, "camps"), { title: d.title, date: d.date, city: d.city, ownerId: me.uid, going: [], createdAt: serverTimestamp() }); await setDoc(doc(db, "camps", r.id, "private", "info"), { place: d.place, note: d.note }); f.reset(); toast("Camp published"); } catch (err) { toast(err.message); }
