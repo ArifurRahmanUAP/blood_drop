@@ -24,6 +24,14 @@ const opts = a => a.map(g => `<option>${g}</option>`).join("");
 const same = (a, b) => a && b && a.trim().toLowerCase() == b.trim().toLowerCase();
 const priv = async (c, id) => (await getDoc(doc(db, c, id, "private", "info"))).data() || {};
 
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+// In-app toast always; system notification too when permission is granted (works on phones via the service worker).
+async function notify(title, body) {
+  toast(`${title}: ${body}`);
+  if (!("Notification" in window) || Notification.permission != "granted") return;
+  try { const reg = await navigator.serviceWorker?.getRegistration(); reg ? reg.showNotification(title, { body, icon: "" }) : new Notification(title, { body }); } catch (e) { /* ignore */ }
+}
+
 let me = null, prof = null, ready = false, unsub = [], alertSub = null, after = null, shown = {};
 const routes = { home, requests, donors, camps, me: account, learn };
 const needLogin = fn => { after = fn; $("#aerr").textContent = ""; $("#auth").showModal(); };
@@ -52,9 +60,9 @@ onAuthStateChanged(auth, async u => {
     try { prof = (await getDoc(doc(db, "users", u.uid))).data() || null; } catch (e) { toast(e.message); }
     let first = true;
     alertSub = onSnapshot(query(collection(db, "requests"), orderBy("createdAt", "desc"), limit(20)), s => {
-      if (!first && "Notification" in window && Notification.permission == "granted") s.docChanges().forEach(c => {
+      if (!first) s.docChanges().forEach(c => {
         const r = c.doc.data();
-        if (c.type == "added" && r.urgency == "critical" && prof?.group && TO[prof.group].includes(r.group) && r.ownerId != u.uid) new Notification(`Critical: ${r.group} needed`, { body: r.city });
+        if (c.type == "added" && r.urgency == "critical" && prof?.group && TO[prof.group].includes(r.group) && r.ownerId != u.uid) notify(`Critical: ${r.group} blood needed`, `in ${r.city}`);
       });
       first = false;
     }, () => {});
@@ -203,7 +211,12 @@ function account() {
       prof = { ...prof, ...pub }; header(); elig(); toast("Profile saved"); if (isNew) location.hash = "home";
     } catch (err) { toast(err.message); }
   };
-  $("#nt").onclick = async () => { if (!("Notification" in window)) return toast("Not supported on this browser"); toast((await Notification.requestPermission()) == "granted" ? "Alerts on while the site is open" : "Alerts blocked"); };
+  $("#nt").onclick = async () => {
+    if (!("Notification" in window)) return toast("This browser can't show system notifications. You'll still see alerts inside the site while it's open.");
+    if (Notification.permission == "denied") return toast("Notifications are blocked. Allow them in your browser's site settings, then try again.");
+    const p = await Notification.requestPermission();
+    p == "granted" ? notify("Alerts are on", "You will be told about critical requests that match your blood group.") : toast("Alerts were not allowed.");
+  };
   $("#df").onsubmit = async e => {
     e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
     try {
