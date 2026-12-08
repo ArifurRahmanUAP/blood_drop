@@ -20,150 +20,185 @@ const inp = (n, l, t = "text", x = "") => `<label>${l}<input name="${n}" type="$
 const sel = (n, l, a, v = "") => `<label>${l}<select name="${n}" required><option value="">Select</option>${a.map(o => `<option ${o == v ? "selected" : ""}>${o}</option>`).join("")}</select></label>`;
 const tel = p => String(p || "").replace(/[^\d+]/g, "");
 const contact = p => `<a class="btn sm" href="tel:${esc(tel(p))}">Call</a><a class="btn sm ghost" target="_blank" rel="noopener" href="https://wa.me/${esc(tel(p).replace("+", ""))}">WhatsApp</a>`;
+const opts = a => a.map(g => `<option>${g}</option>`).join("");
+const same = (a, b) => a && b && a.trim().toLowerCase() == b.trim().toLowerCase();
+const priv = async (c, id) => (await getDoc(doc(db, c, id, "private", "info"))).data() || {};
 
-let me = null, prof = null, unsub = [], alertSub = null;
+let me = null, prof = null, ready = false, unsub = [], alertSub = null, after = null, shown = {};
 const routes = { home, requests, donors, camps, me: account, learn };
-const gate = () => { app.innerHTML = `<div class="panel"><h2>Sign in to continue</h2><p>This page uses your account so donors and patients can trust each other.</p><button class="btn" id="g">Sign in</button></div>`; $("#g").onclick = () => $("#auth").showModal(); };
-const stream = (col, ord, cb) => unsub.push(onSnapshot(query(collection(db, col), orderBy(ord, ord == "date" ? "asc" : "desc"), limit(100)), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() })))));
+const needLogin = fn => { after = fn; $("#aerr").textContent = ""; $("#auth").showModal(); };
+const stream = (col, ord, cb) => unsub.push(onSnapshot(query(collection(db, col), orderBy(ord, ord == "date" ? "asc" : "desc"), limit(100)), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => toast(e.message)));
+const fillSignin = () => document.querySelectorAll("#si").forEach(b => b.onclick = () => needLogin(null));
 
+// ---------- auth + header ----------
+const errMsg = e => ({ "auth/invalid-credential": "Wrong email or password.", "auth/email-already-in-use": "That email already has an account. Sign in instead.", "auth/weak-password": "Use at least 6 characters.", "auth/invalid-email": "Enter a valid email.", "auth/missing-password": "Enter your password.", "auth/popup-closed-by-user": "Sign-in was cancelled.", "auth/unauthorized-domain": "Add this site's domain under Firebase → Authentication → Settings → Authorized domains." }[e.code] || e.message);
+const run = async f => { try { await f(); $("#auth").close(); } catch (e) { $("#aerr").textContent = errMsg(e); } };
+$("#af").onsubmit = e => { e.preventDefault(); run(() => signInWithEmailAndPassword(auth, $("#em").value, $("#pw").value)); };
+$("#up").onclick = () => run(() => createUserWithEmailAndPassword(auth, $("#em").value, $("#pw").value));
+$("#go").onclick = () => run(() => signInWithPopup(auth, new GoogleAuthProvider()));
+$("#cl").onclick = () => { after = null; $("#auth").close(); };
+$("#fp").onclick = async () => { try { await sendPasswordResetEmail(auth, $("#em").value); $("#aerr").textContent = "Reset email sent."; } catch (e) { $("#aerr").textContent = "Enter your email first."; } };
+
+function header() {
+  const el = $("#acct"); $("#navme").hidden = !me;
+  if (!me) { el.innerHTML = `<button class="btn sm" id="login">Sign in</button>`; $("#login").onclick = () => needLogin(null); return; }
+  const n = prof?.name || me.displayName || me.email;
+  el.innerHTML = `<a class="who" href="#me" title="My profile"><span class="av">${esc(n[0].toUpperCase())}</span><span class="nm">${esc(n.split(" ")[0])}</span>${prof?.group ? badge(esc(prof.group)) : ""}</a><button class="btn sm ghost" id="logout">Sign out</button>`;
+  $("#logout").onclick = async () => { await signOut(auth); location.hash = "home"; toast("Signed out"); };
+}
 onAuthStateChanged(auth, async u => {
-  me = u; prof = null; alertSub?.(); alertSub = null;
+  me = u; prof = null; shown = {}; alertSub?.(); alertSub = null;
   if (u) {
-    prof = (await getDoc(doc(db, "users", u.uid))).data() || null;
+    try { prof = (await getDoc(doc(db, "users", u.uid))).data() || null; } catch (e) { toast(e.message); }
     let first = true;
     alertSub = onSnapshot(query(collection(db, "requests"), orderBy("createdAt", "desc"), limit(20)), s => {
       if (!first && "Notification" in window && Notification.permission == "granted") s.docChanges().forEach(c => {
         const r = c.doc.data();
-        if (c.type == "added" && r.urgency == "critical" && prof?.group && TO[prof.group].includes(r.group) && r.ownerId != u.uid) new Notification(`Critical: ${r.group} needed`, { body: `${r.hospital}, ${r.city}` });
+        if (c.type == "added" && r.urgency == "critical" && prof?.group && TO[prof.group].includes(r.group) && r.ownerId != u.uid) new Notification(`Critical: ${r.group} needed`, { body: r.city });
       });
       first = false;
-    });
+    }, () => {});
   }
-  $("#login").hidden = !!u; $("#logout").hidden = !u; route();
+  ready = true; header();
+  if (u && !prof && location.hash != "#me") { location.hash = "me"; } else route();
+  if (u && after) { const f = after; after = null; f(); }
 });
 addEventListener("hashchange", route);
 function route() {
+  if (!ready) return;
   unsub.forEach(f => f()); unsub = [];
   const r = location.hash.slice(1) || "home";
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") == "#" + r));
-  (routes[r] || home)();
+  (routes[r] || home)(); fillSignin();
 }
+app.innerHTML = `<p class="muted">Loading…</p>`;
 
-// ---------- auth dialog ----------
-const run = async f => { try { await f(); $("#aerr").textContent = ""; $("#auth").close(); } catch (e) { $("#aerr").textContent = e.message.replace("Firebase: ", ""); } };
-$("#login").onclick = () => $("#auth").showModal();
-$("#logout").onclick = () => signOut(auth);
-$("#in").onclick = () => run(() => signInWithEmailAndPassword(auth, $("#em").value, $("#pw").value));
-$("#up").onclick = () => run(async () => { await createUserWithEmailAndPassword(auth, $("#em").value, $("#pw").value); location.hash = "me"; });
-$("#go").onclick = () => run(() => signInWithPopup(auth, new GoogleAuthProvider()));
-$("#fp").onclick = async () => { try { await sendPasswordResetEmail(auth, $("#em").value); toast("Reset email sent"); } catch (e) { $("#aerr").textContent = "Enter your email first."; } };
-
-// ---------- shared card actions ----------
+// ---------- card actions ----------
+const detHTML = {
+  requests: d => `<p><b>${esc(d.patient)}</b> at ${esc(d.hospital)}</p>${d.note ? `<p class="muted">${esc(d.note)}</p>` : ""}<div class="row">${contact(d.phone)}</div>`,
+  camps: d => `<p><b>${esc(d.place)}</b></p>${d.note ? `<p class="muted">${esc(d.note)}</p>` : ""}`,
+  users: d => `<div class="row">${contact(d.phone)}</div>`
+};
+const detBtn = (c, id) => shown[id] ? `<div class="det">${shown[id]}</div>` : `<button class="btn sm ghost" data-a="det" data-c="${c}" data-id="${id}">${me ? "View details" : "Sign in to view details"}</button><div class="det"></div>`;
 app.onclick = async e => {
   const b = e.target.closest("[data-a]"); if (!b) return;
-  if (!me) return $("#auth").showModal();
-  const { a, c, id, f, on } = b.dataset, ref = doc(db, c || "requests", id);
-  try {
-    if (a == "toggle") {
-      if (f == "donors" && !on && prof && !eligible(prof)) return toast(`You can donate again on ${nextDate(prof)}`);
-      await updateDoc(ref, { [f]: on ? arrayRemove(me.uid) : arrayUnion(me.uid) });
-    } else if (a == "done") await updateDoc(ref, { status: "fulfilled" });
-    else if (a == "del") { if (confirm("Delete this permanently?")) await deleteDoc(ref); }
-    else if (a == "share") {
-      const t = b.dataset.t, u = location.origin + location.pathname + "#requests";
-      navigator.share ? navigator.share({ title: "Blood needed", text: t, url: u }) : (await navigator.clipboard.writeText(t + " " + u), toast("Link copied"));
-    }
-  } catch (err) { toast(err.message); }
+  const { a, c, id, f, on } = b.dataset, ref = doc(db, c || "requests", id || "x");
+  const act = async () => {
+    try {
+      if (a == "det") { shown[id] = detHTML[c](await priv(c, id)); b.nextElementSibling.innerHTML = shown[id]; b.remove(); }
+      else if (a == "toggle") {
+        if (f == "donors" && !prof) { toast("Complete your profile first."); location.hash = "me"; return; }
+        if (f == "donors" && !on && !eligible(prof)) return toast(`You can donate again on ${nextDate(prof)}`);
+        await updateDoc(ref, { [f]: on ? arrayRemove(me.uid) : arrayUnion(me.uid) });
+      } else if (a == "done") await updateDoc(ref, { status: "fulfilled" });
+      else if (a == "del") { if (confirm("Delete this permanently?")) await deleteDoc(ref); }
+    } catch (err) { toast(err.message); }
+  };
+  if (a == "share") { const t = b.dataset.t, u = location.origin + location.pathname + "#requests"; return navigator.share ? navigator.share({ title: "Blood needed", text: t, url: u }) : (await navigator.clipboard.writeText(t + " " + u), toast("Link copied")); }
+  me ? act() : needLogin(act);
 };
 
 // ---------- home ----------
 function home() {
-  app.innerHTML = `<section><h1>Know your type. Find who needs it.</h1><p class="muted">Tap a blood group to see who you can give to and receive from.</p>
+  const p = prof, first = (p?.name || me?.displayName || "").split(" ")[0];
+  app.innerHTML = `<section>${me ? `<h1>Hi ${esc(first || "there")}.</h1><p class="muted">${!p ? `Finish your profile to get matched with requests. <a href="#me">Set up profile</a>` : eligible(p) ? `You are ${esc(p.group)} and ready to donate.` : `You are ${esc(p.group)}. You can donate again on ${nextDate(p)}.`}</p>` : `<h1>Know your type. Find who needs it.</h1><p class="muted">Browse freely. Sign in to see contact details and pledge.</p><button class="btn" id="si">Sign in or join</button>`}
   <div class="chips" id="chips">${G.map(g => `<button data-g="${g}">${g}</button>`).join("")}</div><div class="panel" id="compat">Pick a group above.</div></section>
-  ${me && !prof ? `<p class="panel">Finish your donor profile so people can find you. <a href="#me">Set up profile</a></p>` : ""}
-  <div class="bar"><h2>Open requests</h2><a href="#requests">See all</a></div><div id="urgent" class="grid"></div>`;
+  <div class="bar"><h2>${p?.group ? "Requests you can help with" : "Open requests"}</h2><a href="#requests">See all</a></div><div id="urgent" class="grid"></div>`;
   $("#chips").onclick = e => {
     const g = e.target.dataset.g; if (!g) return;
     document.querySelectorAll("#chips button").forEach(b => b.classList.toggle("on", b == e.target));
     $("#compat").innerHTML = `${badge(g)} can give to ${TO[g].map(badge).join(" ")}<br>${badge(g)} can receive from ${FROM(g).map(badge).join(" ")}`;
   };
-  if (!me) return $("#urgent").innerHTML = `<p class="muted">Sign in to see live requests.</p>`;
-  const rank = { critical: 0, urgent: 1, normal: 2 };
-  stream("requests", "createdAt", l => $("#urgent").innerHTML = l.filter(r => r.status == "open").sort((a, b) => rank[a.urgency] - rank[b.urgency]).slice(0, 6).map(reqCard).join("") || `<p class="muted">No open requests right now.</p>`);
+  if (p?.group) $(`#chips [data-g="${p.group}"]`).click();
+  stream("requests", "createdAt", l => $("#urgent").innerHTML = l.filter(r => r.status == "open" && (!p?.group || TO[p.group].includes(r.group))).sort(rs).slice(0, 6).map(reqCard).join("") || `<p class="muted">No open requests that match you right now.</p>`);
 }
 
 // ---------- requests ----------
+const rank = { critical: 0, urgent: 1, normal: 2 };
+const rs = (a, b) => (a.status == "fulfilled") - (b.status == "fulfilled") || same(b.city, prof?.city) - same(a.city, prof?.city) || rank[a.urgency] - rank[b.urgency];
 const reqCard = r => {
   const mine = me && r.ownerId == me.uid, pl = me && (r.donors || []).includes(me.uid), d = `data-id="${r.id}" data-c="requests"`;
-  return `<article class="card ${esc(r.status)}"><div class="row">${badge(esc(r.group))}<span class="tag ${esc(r.urgency)}">${esc(r.urgency)}</span></div>
-  <h3>${esc(r.patient)}</h3><p>${esc(r.units)} unit(s) at ${esc(r.hospital)}, ${esc(r.city)}<br>Needed by ${esc(r.needBy || "as soon as possible")}</p>
-  ${r.note ? `<p class="muted">${esc(r.note)}</p>` : ""}
-  <div class="row">${contact(r.phone)}<button class="btn sm ghost" data-a="share" data-t="${esc(`${r.group} blood needed at ${r.hospital}, ${r.city}.`)}">Share</button></div>
-  <div class="row">${r.status == "open" ? `<button class="btn sm" data-a="toggle" data-f="donors" ${pl ? 'data-on="1"' : ""} ${d}>${pl ? "Withdraw pledge" : "I can donate"}</button>` : "<b>Fulfilled</b>"}
-  <span class="muted">${(r.donors || []).length} pledged</span>
-  ${mine ? `${r.status == "open" ? `<button class="link" data-a="done" ${d}>Mark fulfilled</button>` : ""}<button class="link" data-a="del" ${d}>Delete</button>` : ""}</div></article>`;
+  const m = prof?.group && r.status == "open" && TO[prof.group].includes(r.group);
+  return `<article class="card ${esc(r.status)}"><div class="row">${badge(esc(r.group))}<span class="tag ${esc(r.urgency)}">${esc(r.urgency)}</span>${m ? `<span class="tag match">You can help</span>` : ""}${same(r.city, prof?.city) ? `<span class="tag">Your city</span>` : ""}</div>
+  <p>${esc(r.units)} unit(s) needed in <b>${esc(r.city)}</b><br>By ${esc(r.needBy || "as soon as possible")}</p>
+  <div class="row">${r.status == "open" ? `<button class="btn sm" data-a="toggle" data-f="donors" ${pl ? 'data-on="1"' : ""} ${d}>${pl ? "Withdraw pledge" : "I can donate"}</button>` : "<b>Fulfilled</b>"}<span class="muted">${(r.donors || []).length} pledged</span>
+  <button class="btn sm ghost" data-a="share" data-t="${esc(`${r.group} blood needed in ${r.city}.`)}">Share</button></div>
+  ${detBtn("requests", r.id)}
+  ${mine ? `<div class="row">${r.status == "open" ? `<button class="link" data-a="done" ${d}>Mark fulfilled</button>` : ""}<button class="link" data-a="del" ${d}>Delete</button></div>` : ""}</article>`;
 };
 function requests() {
-  if (!me) return gate();
-  app.innerHTML = `<div class="bar"><h2>Blood requests</h2><select id="fg" style="width:auto"><option value="">All groups</option>${G.map(g => `<option>${g}</option>`).join("")}</select></div>
-  <details class="panel"><summary>Post a request</summary><form id="rf" class="fm">
-  ${inp("patient", "Patient name", "text", "required maxlength=80")}${sel("group", "Blood group needed", G)}${inp("units", "Units", "number", 'min=1 max=20 value=1 required')}
-  ${inp("hospital", "Hospital", "text", "required maxlength=100")}${inp("city", "City", "text", "required maxlength=60")}${inp("phone", "Contact phone", "tel", "required")}
+  const p = prof || {};
+  app.innerHTML = `<div class="bar"><h2>Blood requests</h2><div class="row"><select id="fg" style="width:auto"><option value="">All groups</option>${opts(G)}</select>${p.group ? `<label class="row"><input type="checkbox" id="fm" checked> Only ones I can help</label>` : ""}</div></div>
+  ${me ? `<details class="panel"><summary>Post a request</summary><form id="rf" class="fm">
+  ${inp("patient", "Patient name", "text", "required maxlength=80")}${sel("group", "Blood group needed", G)}${inp("units", "Units", "number", "min=1 max=20 value=1 required")}
+  ${inp("hospital", "Hospital", "text", "required maxlength=100")}${inp("city", "City", "text", `required maxlength=60 value="${esc(p.city)}"`)}${inp("phone", "Contact phone", "tel", "required")}
   ${inp("needBy", "Needed by", "date", `min="${today()}"`)}${sel("urgency", "Urgency", ["normal", "urgent", "critical"], "normal")}
-  <label>Notes<textarea name="note" maxlength="300"></textarea></label><button class="btn">Post request</button></form></details><div id="list" class="grid"></div>`;
+  <label>Notes<textarea name="note" maxlength="300"></textarea></label><button class="btn">Post request</button></form></details>` : `<p class="panel">Need blood? <button class="link" id="si">Sign in</button> to post a request.</p>`}<div id="list" class="grid"></div>`;
   let all = [];
-  const draw = () => { const g = $("#fg").value; $("#list").innerHTML = all.filter(r => !g || r.group == g).sort((a, b) => (a.status == "fulfilled") - (b.status == "fulfilled")).map(reqCard).join("") || `<p class="muted">No requests found.</p>`; };
-  $("#fg").onchange = draw;
-  $("#rf").onsubmit = async e => {
-    e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); d.units = +d.units;
-    try { await addDoc(collection(db, "requests"), { ...d, ownerId: me.uid, status: "open", donors: [], createdAt: serverTimestamp() }); e.target.reset(); e.target.closest("details").open = false; toast("Request posted"); } catch (err) { toast(err.message); }
+  const draw = () => { const g = $("#fg").value, m = $("#fm")?.checked; $("#list").innerHTML = all.filter(r => (!g || r.group == g) && (!m || TO[p.group].includes(r.group))).sort(rs).map(reqCard).join("") || `<p class="muted">No requests found.</p>`; };
+  $("#fg").onchange = draw; if ($("#fm")) $("#fm").onchange = draw;
+  if ($("#rf")) $("#rf").onsubmit = async e => {
+    e.preventDefault(); const f = e.target, d = Object.fromEntries(new FormData(f));
+    try {
+      const r = await addDoc(collection(db, "requests"), { group: d.group, units: +d.units, urgency: d.urgency, city: d.city, needBy: d.needBy, ownerId: me.uid, status: "open", donors: [], createdAt: serverTimestamp() });
+      await setDoc(doc(db, "requests", r.id, "private", "info"), { patient: d.patient, hospital: d.hospital, phone: d.phone, note: d.note });
+      f.reset(); f.closest("details").open = false; toast("Request posted");
+    } catch (err) { toast(err.message); }
   };
   stream("requests", "createdAt", l => { all = l; draw(); });
 }
 
 // ---------- donors ----------
 async function donors() {
-  if (!me) return gate();
-  app.innerHTML = `<h2>Find donors</h2><div class="panel row"><select id="dg" style="width:auto"><option value="">Any group</option>${G.map(g => `<option>${g}</option>`).join("")}</select>
-  <input id="dc" placeholder="City" style="width:auto"><label class="row"><input type="checkbox" id="dr"> Include recently donated</label></div><div id="dl" class="grid">Loading…</div>`;
-  const s = await getDocs(query(collection(db, "users"), where("available", "==", true), limit(300)));
-  const all = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(u => u.group);
+  app.innerHTML = `<h2>Find donors</h2>${me ? "" : `<p class="panel">Names are shortened and phone numbers are hidden. <button class="link" id="si">Sign in</button> for full details.</p>`}
+  <div class="panel row"><select id="dg" style="width:auto"><option value="">Any group</option>${opts(G)}</select><input id="dc" placeholder="City" value="${esc(prof?.city)}" style="width:auto"><label class="row"><input type="checkbox" id="dr"> Include recently donated</label></div><div id="dl" class="grid">Loading…</div>`;
+  let all = [];
+  try { all = (await getDocs(query(collection(db, "users"), where("available", "==", true), limit(300)))).docs.map(d => ({ id: d.id, ...d.data() })).filter(u => u.group); } catch (e) { toast(e.message); }
   const draw = () => {
     const g = $("#dg").value, c = $("#dc").value.trim().toLowerCase(), r = $("#dr").checked;
     const l = all.filter(u => (!g || TO[u.group].includes(g)) && (!c || (u.city || "").toLowerCase().includes(c)) && (r || eligible(u))).sort((a, b) => (b.group == g) - (a.group == g));
-    $("#dl").innerHTML = l.map(u => `<article class="card"><div class="row">${badge(esc(u.group))}<h3>${esc(u.name)}</h3></div><p>${esc(u.city)}<br><span class="muted">${eligible(u) ? "Ready to donate" : "Eligible again " + nextDate(u)}</span></p><div class="row">${contact(u.phone)}</div></article>`).join("") || `<p class="muted">No donors match. Try another city or include recently donated donors.</p>`;
+    $("#dl").innerHTML = l.map(u => `<article class="card"><div class="row">${badge(esc(u.group))}<h3>${esc(me ? u.name : (u.name || "Donor").split(" ")[0])}</h3></div><p>${esc(u.city)}<br><span class="muted">${eligible(u) ? "Ready to donate" : "Eligible again " + nextDate(u)}</span></p>${detBtn("users", u.id)}</article>`).join("") || `<p class="muted">No donors match. Try another city or include recently donated donors.</p>`;
   };
-  ["dg", "dc", "dr"].forEach(i => $("#" + i).oninput = draw); draw();
+  ["dg", "dc", "dr"].forEach(i => $("#" + i).oninput = draw); draw(); fillSignin();
 }
 
 // ---------- camps ----------
 function camps() {
-  if (!me) return gate();
-  app.innerHTML = `<h2>Donation camps</h2><details class="panel"><summary>Organise a camp</summary><form id="cf" class="fm">
-  ${inp("title", "Camp name", "text", "required maxlength=80")}${inp("date", "Date", "date", `min="${today()}" required`)}${inp("place", "Venue", "text", "required maxlength=100")}${inp("city", "City", "text", "required maxlength=60")}
-  <label>Details<textarea name="note" maxlength="300"></textarea></label><button class="btn">Publish camp</button></form></details><div id="cl" class="grid"></div>`;
-  $("#cf").onsubmit = async e => { e.preventDefault(); try { await addDoc(collection(db, "camps"), { ...Object.fromEntries(new FormData(e.target)), ownerId: me.uid, going: [], createdAt: serverTimestamp() }); e.target.reset(); toast("Camp published"); } catch (err) { toast(err.message); } };
+  app.innerHTML = `<h2>Donation camps</h2>${me ? `<details class="panel"><summary>Organise a camp</summary><form id="cf" class="fm">
+  ${inp("title", "Camp name", "text", "required maxlength=80")}${inp("date", "Date", "date", `min="${today()}" required`)}${inp("place", "Venue", "text", "required maxlength=100")}${inp("city", "City", "text", `required maxlength=60 value="${esc(prof?.city)}"`)}
+  <label>Details<textarea name="note" maxlength="300"></textarea></label><button class="btn">Publish camp</button></form></details>` : `<p class="panel">Want to organise or join a camp? <button class="link" id="si">Sign in</button></p>`}<div id="cl" class="grid"></div>`;
+  if ($("#cf")) $("#cf").onsubmit = async e => {
+    e.preventDefault(); const f = e.target, d = Object.fromEntries(new FormData(f));
+    try { const r = await addDoc(collection(db, "camps"), { title: d.title, date: d.date, city: d.city, ownerId: me.uid, going: [], createdAt: serverTimestamp() }); await setDoc(doc(db, "camps", r.id, "private", "info"), { place: d.place, note: d.note }); f.reset(); toast("Camp published"); } catch (err) { toast(err.message); }
+  };
   stream("camps", "date", l => $("#cl").innerHTML = l.filter(c => c.date >= today()).map(c => {
-    const g = (c.going || []).includes(me.uid), d = `data-id="${c.id}" data-c="camps"`;
-    return `<article class="card"><h3>${esc(c.title)}</h3><p><b>${new Date(c.date + "T00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</b> at ${esc(c.place)}, ${esc(c.city)}</p>${c.note ? `<p class="muted">${esc(c.note)}</p>` : ""}
-    <div class="row"><button class="btn sm ${g ? "ghost" : ""}" data-a="toggle" data-f="going" ${g ? 'data-on="1"' : ""} ${d}>${g ? "Cancel RSVP" : "I'm going"}</button><span class="muted">${(c.going || []).length} going</span>${c.ownerId == me.uid ? `<button class="link" data-a="del" ${d}>Delete</button>` : ""}</div></article>`;
-  }).join("") || `<p class="muted">No upcoming camps. Organise the first one.</p>`);
+    const g = me && (c.going || []).includes(me.uid), dd = `data-id="${c.id}" data-c="camps"`;
+    return `<article class="card"><div class="row">${same(c.city, prof?.city) ? `<span class="tag match">Your city</span>` : ""}</div><h3>${esc(c.title)}</h3><p><b>${new Date(c.date + "T00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</b> in ${esc(c.city)}</p>
+    <div class="row"><button class="btn sm ${g ? "ghost" : ""}" data-a="toggle" data-f="going" ${g ? 'data-on="1"' : ""} ${dd}>${g ? "Cancel RSVP" : "I'm going"}</button><span class="muted">${(c.going || []).length} going</span>${me && c.ownerId == me.uid ? `<button class="link" data-a="del" ${dd}>Delete</button>` : ""}</div>${detBtn("camps", c.id)}</article>`;
+  }).join("") || `<p class="muted">No upcoming camps.</p>`);
 }
 
-// ---------- profile + donation log ----------
+// ---------- profile ----------
 function account() {
-  if (!me) return gate();
-  const p = prof || {};
-  app.innerHTML = `<h2>My profile</h2>${prof ? "" : `<p class="panel">Complete your profile so people can find you.</p>`}<div class="two">
+  if (!me) { app.innerHTML = `<div class="panel"><h2>Your profile</h2><p>Sign in to manage your donor profile, log donations and track your requests.</p><button class="btn" id="si">Sign in</button></div>`; return; }
+  const p = prof || { name: me.displayName || "" };
+  app.innerHTML = `<h2>My profile</h2>${prof ? "" : `<p class="panel">Welcome! Fill this in once so people can find you and we can match you with requests.</p>`}<div class="two">
   <form id="pf" class="fm panel">${inp("name", "Full name", "text", `value="${esc(p.name)}" required maxlength=80`)}${sel("group", "Blood group", G, p.group)}${inp("city", "City", "text", `value="${esc(p.city)}" required maxlength=60`)}
-  ${inp("phone", "Phone with country code", "tel", `value="${esc(p.phone)}" required`)}${inp("lastDonation", "Last donation", "date", `value="${esc(p.lastDonation)}" max="${today()}"`)}
-  <label class="chk"><input type="checkbox" name="available" ${p.available !== false ? "checked" : ""}> Show me in donor search</label><button class="btn">Save profile</button></form>
+  ${inp("phone", "Phone with country code", "tel", "required")}${inp("lastDonation", "Last donation", "date", `value="${esc(p.lastDonation)}" max="${today()}"`)}
+  <label class="chk"><input type="checkbox" name="available" ${p.available !== false ? "checked" : ""}> Show me in donor search</label><p class="muted">Your phone is only shown to signed-in users who tap View details.</p><button class="btn">Save profile</button></form>
   <div><div class="panel" id="elig"></div><div class="panel" id="stats">No donations logged yet.</div><button class="btn ghost" id="nt">Alert me about critical requests</button></div></div>
-  <h3>Donation log</h3><form id="df" class="row panel">${inp("date", "Date", "date", `max="${today()}" required`)}${inp("place", "Where", "text", "required maxlength=100")}<button class="btn">Add donation</button></form><div id="log"></div>`;
+  <h3>Donation log</h3><form id="df" class="row panel">${inp("date", "Date", "date", `max="${today()}" required`)}${inp("place", "Where", "text", "required maxlength=100")}<button class="btn">Add donation</button></form><div id="log"></div>
+  <h3>My requests</h3><div id="mine" class="grid"></div><h3>Requests I pledged</h3><div id="pled" class="grid"></div>`;
+  priv("users", me.uid).then(d => { if ($("#pf")) $("#pf").phone.value = d.phone || ""; }).catch(() => {});
   const elig = () => { const q = prof || {}; $("#elig").innerHTML = !q.group ? "Save your profile to see eligibility." : eligible(q) ? "<b>You can donate today.</b>" : `<b>Eligible again ${nextDate(q)}</b><br>${GAP - days(q.lastDonation)} days to go`; }; elig();
   $("#pf").onsubmit = async e => {
-    e.preventDefault(); const d = Object.fromEntries(new FormData(e.target)); d.available = e.target.available.checked; d.email = me.email;
-    try { await setDoc(doc(db, "users", me.uid), d, { merge: true }); prof = { ...prof, ...d }; toast("Profile saved"); elig(); } catch (err) { toast(err.message); }
+    e.preventDefault(); const f = e.target, d = Object.fromEntries(new FormData(f)), isNew = !prof;
+    const pub = { name: d.name, group: d.group, city: d.city, lastDonation: d.lastDonation, available: f.available.checked };
+    try {
+      await setDoc(doc(db, "users", me.uid), pub, { merge: true });
+      await setDoc(doc(db, "users", me.uid, "private", "info"), { phone: d.phone, email: me.email }, { merge: true });
+      prof = { ...prof, ...pub }; header(); elig(); toast("Profile saved"); if (isNew) location.hash = "home";
+    } catch (err) { toast(err.message); }
   };
   $("#nt").onclick = async () => { if (!("Notification" in window)) return toast("Not supported on this browser"); toast((await Notification.requestPermission()) == "granted" ? "Alerts on while the site is open" : "Alerts blocked"); };
   $("#df").onsubmit = async e => {
@@ -179,6 +214,10 @@ function account() {
     if (n) $("#stats").innerHTML = `<b>${n}</b> donation${n > 1 ? "s" : ""}, up to <b>${n * 3}</b> lives helped<br>${tiers.filter(t => n >= t[0]).map(t => `<span class="badge">${t[1]}</span>`).join("")}`;
     $("#log").innerHTML = l.map(d => `<p class="card">${new Date(d.date + "T00:00").toLocaleDateString()} · ${esc(d.place)}</p>`).join("");
   }));
+  stream("requests", "createdAt", l => {
+    $("#mine").innerHTML = l.filter(r => r.ownerId == me.uid).map(reqCard).join("") || `<p class="muted">You have not posted any requests.</p>`;
+    $("#pled").innerHTML = l.filter(r => (r.donors || []).includes(me.uid)).map(reqCard).join("") || `<p class="muted">You have not pledged to any request.</p>`;
+  });
 }
 
 // ---------- learn ----------
