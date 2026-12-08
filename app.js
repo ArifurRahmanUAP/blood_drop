@@ -23,7 +23,7 @@ const eligible = u => { const n = days(u.lastDonation); return n === null || n >
 const nextDate = u => new Date(new Date(u.lastDonation).getTime() + GAP * 864e5).toLocaleDateString();
 const badge = g => `<span class="bg">${g}</span>`;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.classList.add("on"); setTimeout(() => t.classList.remove("on"), 2800); };
-const fail = e => { console.error(e); toast(e.code == "permission-denied" ? "Permission denied. Make sure your email is verified, then sign out and back in. If it continues, republish firestore.rules." : e.message); };
+const fail = e => { console.error(e); toast(e.code == "permission-denied" ? "Permission denied. Sign out and back in. If it continues, republish firestore.rules." : e.message); };
 const inp = (n, l, t = "text", x = "") => `<label>${l}<input name="${n}" type="${t}" ${x}></label>`;
 const sel = (n, l, a, v = "") => `<label>${l}<select name="${n}" required><option value="">Select</option>${a.map(o => `<option ${o == v ? "selected" : ""}>${o}</option>`).join("")}</select></label>`;
 const tel = p => String(p || "").replace(/[^\d+]/g, "");
@@ -71,10 +71,12 @@ $("#go").onclick = () => run(() => signInWithPopup(auth, new GoogleAuthProvider(
 $("#cl").onclick = () => { after = null; $("#auth").close(); };
 $("#fp").onclick = async () => { try { await sendPasswordResetEmail(auth, $("#em").value); $("#aerr").textContent = "Reset email sent."; } catch (e) { $("#aerr").textContent = "Enter your email first."; } };
 
+let vbDismissed = false;
 function banner() {
-  const b = $("#vbar"); if (!me || me.emailVerified) { b.hidden = true; return; }
+  const b = $("#vbar"); if (!me || me.emailVerified || vbDismissed) { b.hidden = true; return; }
   b.hidden = false;
-  b.innerHTML = `Verify your email to see contact details and post requests. We sent a link to <b>${esc(me.email)}</b>. <button class="link" id="rs">Resend</button> <button class="link" id="ck">I've verified</button>`;
+  b.innerHTML = `Verify your email to get a Verified badge on your profile. We sent a link to <b>${esc(me.email)}</b>. <button class="link" id="rs">Resend</button> <button class="link" id="ck">I've verified</button> <button class="link" id="lt">Later</button>`;
+  $("#lt").onclick = () => { vbDismissed = true; b.hidden = true; };
   $("#rs").onclick = async () => { try { await sendVerify(me); toast("Verification email sent. Check spam too."); } catch (e) { toast(errMsg(e)); } };
   $("#ck").onclick = async () => { await refreshVerified(); if (!me.emailVerified) toast("Not verified yet. Open the link in your email first."); };
 }
@@ -130,12 +132,11 @@ const detHTML = {
   users: d => { const n = +d.donations || 0, t = [[10, "Hero"], [5, "Lifesaver"], [3, "Regular"], [1, "First drop"]].find(x => n >= x[0]);
     return `<p>${n ? `<b>${n}</b> donation${n > 1 ? "s" : ""} logged <span class="badge">${t[1]}</span>` : "No donations logged yet"}</p><div class="row">${contact(d.phone)}</div>`; }
 };
-const detBtn = (c, id) => shown[id] ? `<div class="det">${shown[id]}</div>` : `<button class="btn sm ghost" data-a="det" data-c="${c}" data-id="${id}">${me ? (me.emailVerified ? "View details" : "Verify email to view details") : "Sign in to view details"}</button><div class="det"></div>`;
+const detBtn = (c, id) => shown[id] ? `<div class="det">${shown[id]}</div>` : `<button class="btn sm ghost" data-a="det" data-c="${c}" data-id="${id}">${me ? "View details" : "Sign in to view details"}</button><div class="det"></div>`;
 app.onclick = async e => {
   const b = e.target.closest("[data-a]"); if (!b) return;
   const { a, c, id, f, on } = b.dataset, ref = doc(db, c || "requests", id || "x");
   const act = async () => {
-    if (!me.emailVerified) return toast("Verify your email first. Check your inbox and spam folder.");
     try {
       if (a == "det") { shown[id] = detHTML[c](await priv(c, id)); b.nextElementSibling.innerHTML = shown[id]; b.remove(); }
       else if (a == "toggle") {
@@ -184,11 +185,11 @@ const reqCard = r => {
 function requests() {
   const p = prof || {};
   app.innerHTML = `<div class="bar"><h2>Blood requests</h2><div class="row"><select id="fg" style="width:auto"><option value="">All groups</option>${opts(G)}</select>${p.group ? `<label class="row"><input type="checkbox" id="fm"> Only ones I can help</label>` : ""}</div></div>
-  ${me?.emailVerified ? `<details class="panel"><summary>Post a request</summary><form id="rf" class="fm">
+  ${me ? `<details class="panel"><summary>Post a request</summary><form id="rf" class="fm">
   ${inp("patient", "Patient name", "text", "required maxlength=80")}${sel("group", "Blood group needed", G)}${inp("units", "Units", "number", "min=1 max=20 value=1 required")}
   ${inp("hospital", "Hospital", "text", "required maxlength=100")}${inp("city", "City", "text", `required maxlength=60 value="${esc(p.city)}"`)}${inp("phone", "Contact phone", "tel", "required")}
   ${inp("needBy", "Needed by", "date", `min="${today()}"`)}${sel("urgency", "Urgency", ["normal", "urgent", "critical"], "normal")}
-  <label>Notes<textarea name="note" maxlength="300"></textarea></label><button class="btn">Post request</button></form></details>` : me ? `<p class="panel">Verify your email to post a request.</p>` : `<p class="panel">Need blood? <button class="link" id="si">Sign in</button> to post a request.</p>`}<div id="list" class="grid"></div>`;
+  <label>Notes<textarea name="note" maxlength="300"></textarea></label><button class="btn">Post request</button></form></details>` : `<p class="panel">Need blood? <button class="link" id="si">Sign in</button> to post a request.</p>`}<div id="list" class="grid"></div>`;
   let all = [];
   const draw = () => { const g = $("#fg").value, m = $("#fm")?.checked; $("#list").innerHTML = all.filter(r => (!g || r.group == g) && (!m || TO[p.group].includes(r.group))).sort(rs).map(reqCard).join("") || `<p class="muted">No requests found.</p>`; };
   $("#fg").onchange = draw; if ($("#fm")) $("#fm").onchange = draw;
@@ -219,9 +220,9 @@ async function donors() {
 
 // ---------- camps ----------
 function camps() {
-  app.innerHTML = `<h2>Donation camps</h2>${me?.emailVerified ? `<details class="panel"><summary>Organise a camp</summary><form id="cf" class="fm">
+  app.innerHTML = `<h2>Donation camps</h2>${me ? `<details class="panel"><summary>Organise a camp</summary><form id="cf" class="fm">
   ${inp("title", "Camp name", "text", "required maxlength=80")}${inp("date", "Date", "date", `min="${today()}" required`)}${inp("place", "Venue", "text", "required maxlength=100")}${inp("city", "City", "text", `required maxlength=60 value="${esc(prof?.city)}"`)}
-  <label>Details<textarea name="note" maxlength="300"></textarea></label><button class="btn">Publish camp</button></form></details>` : me ? `<p class="panel">Verify your email to organise a camp.</p>` : `<p class="panel">Want to organise or join a camp? <button class="link" id="si">Sign in</button></p>`}<div id="cl" class="grid"></div>`;
+  <label>Details<textarea name="note" maxlength="300"></textarea></label><button class="btn">Publish camp</button></form></details>` : `<p class="panel">Want to organise or join a camp? <button class="link" id="si">Sign in</button></p>`}<div id="cl" class="grid"></div>`;
   if ($("#cf")) $("#cf").onsubmit = async e => {
     e.preventDefault(); const f = e.target, d = Object.fromEntries(new FormData(f));
     try { const r = await addDoc(collection(db, "camps"), { title: d.title, date: d.date, city: d.city, ownerId: me.uid, going: [], createdAt: serverTimestamp() }); await setDoc(doc(db, "camps", r.id, "private", "info"), { place: d.place, note: d.note }); f.reset(); toast("Camp published"); } catch (err) { fail(err); }
