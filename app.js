@@ -180,7 +180,7 @@ function requests() {
 // ---------- donors ----------
 async function donors() {
   app.innerHTML = `<h2>Find donors</h2>${me ? "" : `<p class="panel">Names are shortened and phone numbers are hidden. <button class="link" id="si">Sign in</button> for full details.</p>`}
-  <div class="panel row"><select id="dg" style="width:auto"><option value="">Any group</option>${opts(G)}</select><input id="dc" placeholder="City" value="${esc(prof?.city)}" style="width:auto"><label class="row"><input type="checkbox" id="dr"> Include recently donated</label></div><div id="dl" class="grid">Loading…</div>`;
+  <div class="panel row"><select id="dg" style="width:auto"><option value="">Any group</option>${opts(G)}</select><input id="dc" placeholder="City" style="width:auto"><label class="row"><input type="checkbox" id="dr"> Include recently donated</label></div><div id="dl" class="grid">Loading…</div>`;
   let all = [];
   try { all = (await getDocs(query(collection(db, "users"), where("available", "==", true), limit(300)))).docs.map(d => ({ id: d.id, ...d.data() })).filter(u => u.group); } catch (e) { toast(e.message); }
   const draw = () => {
