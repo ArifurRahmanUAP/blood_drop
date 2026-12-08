@@ -103,19 +103,20 @@ function home() {
   const p = prof, first = (p?.name || me?.displayName || "").split(" ")[0];
   app.innerHTML = `<section>${me ? `<h1>Hi ${esc(first || "there")}.</h1><p class="muted">${!p ? `Finish your profile to get matched with requests. <a href="#me">Set up profile</a>` : eligible(p) ? `You are ${esc(p.group)} and ready to donate.` : `You are ${esc(p.group)}. You can donate again on ${nextDate(p)}.`}</p>` : `<h1>Know your type. Find who needs it.</h1><p class="muted">Browse freely. Sign in to see contact details and pledge.</p><button class="btn" id="si">Sign in or join</button>`}
   <div class="chips" id="chips">${G.map(g => `<button data-g="${g}">${g}</button>`).join("")}</div><div class="panel" id="compat">Pick a group above.</div></section>
-  <div class="bar"><h2>${p?.group ? "Requests you can help with" : "Open requests"}</h2><a href="#requests">See all</a></div><div id="urgent" class="grid"></div>`;
+  <div class="bar"><h2>Open requests</h2><a href="#requests">See all</a></div><div id="urgent" class="grid"></div>`;
   $("#chips").onclick = e => {
     const g = e.target.dataset.g; if (!g) return;
     document.querySelectorAll("#chips button").forEach(b => b.classList.toggle("on", b == e.target));
     $("#compat").innerHTML = `${badge(g)} can give to ${TO[g].map(badge).join(" ")}<br>${badge(g)} can receive from ${FROM(g).map(badge).join(" ")}`;
   };
   if (p?.group) $(`#chips [data-g="${p.group}"]`).click();
-  stream("requests", "createdAt", l => $("#urgent").innerHTML = l.filter(r => r.status == "open" && (!p?.group || TO[p.group].includes(r.group))).sort(rs).slice(0, 6).map(reqCard).join("") || `<p class="muted">No open requests that match you right now.</p>`);
+  stream("requests", "createdAt", l => $("#urgent").innerHTML = l.filter(r => r.status == "open").sort(rs).slice(0, 6).map(reqCard).join("") || `<p class="muted">No open requests right now.</p>`);
 }
 
 // ---------- requests ----------
 const rank = { critical: 0, urgent: 1, normal: 2 };
-const rs = (a, b) => (a.status == "fulfilled") - (b.status == "fulfilled") || same(b.city, prof?.city) - same(a.city, prof?.city) || rank[a.urgency] - rank[b.urgency];
+const mt = r => !!(prof?.group && TO[prof.group].includes(r.group));
+const rs = (a, b) => (a.status == "fulfilled") - (b.status == "fulfilled") || mt(b) - mt(a) || same(b.city, prof?.city) - same(a.city, prof?.city) || rank[a.urgency] - rank[b.urgency];
 const reqCard = r => {
   const mine = me && r.ownerId == me.uid, pl = me && (r.donors || []).includes(me.uid), d = `data-id="${r.id}" data-c="requests"`;
   const m = prof?.group && r.status == "open" && TO[prof.group].includes(r.group);
@@ -128,7 +129,7 @@ const reqCard = r => {
 };
 function requests() {
   const p = prof || {};
-  app.innerHTML = `<div class="bar"><h2>Blood requests</h2><div class="row"><select id="fg" style="width:auto"><option value="">All groups</option>${opts(G)}</select>${p.group ? `<label class="row"><input type="checkbox" id="fm" checked> Only ones I can help</label>` : ""}</div></div>
+  app.innerHTML = `<div class="bar"><h2>Blood requests</h2><div class="row"><select id="fg" style="width:auto"><option value="">All groups</option>${opts(G)}</select>${p.group ? `<label class="row"><input type="checkbox" id="fm"> Only ones I can help</label>` : ""}</div></div>
   ${me ? `<details class="panel"><summary>Post a request</summary><form id="rf" class="fm">
   ${inp("patient", "Patient name", "text", "required maxlength=80")}${sel("group", "Blood group needed", G)}${inp("units", "Units", "number", "min=1 max=20 value=1 required")}
   ${inp("hospital", "Hospital", "text", "required maxlength=100")}${inp("city", "City", "text", `required maxlength=60 value="${esc(p.city)}"`)}${inp("phone", "Contact phone", "tel", "required")}
