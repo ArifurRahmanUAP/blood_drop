@@ -1,10 +1,12 @@
 // Firebase console → Project settings → Your apps → Web app → paste your config here.
 // These values are not secrets; your Firestore rules protect the data.
-export default {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT.firebaseapp.com",
-  projectId: "YOUR_PROJECT",
-  storageBucket: "YOUR_PROJECT.appspot.com",
-  messagingSenderId: "000000000000",
-  appId: "YOUR_APP_ID"
-};
+const firebaseConfig = {
+  apiKey: "AIzaSyDhYKEPXkJMKGttLMCHVFN5MoHY01UXgzo",
+  authDomain: "blood-drop-f731c.firebaseapp.com",
+  projectId: "blood-drop-f731c",
+  storageBucket: "blood-drop-f731c.firebasestorage.app",
+  messagingSenderId: "138940347199",
+  appId: "1:138940347199:web:a0e2e1dfea5887a8b0998a",
+  measurementId: "G-6F5LQJZJEZ"
+}
+
