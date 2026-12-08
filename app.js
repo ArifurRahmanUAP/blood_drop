@@ -23,6 +23,7 @@ const eligible = u => { const n = days(u.lastDonation); return n === null || n >
 const nextDate = u => new Date(new Date(u.lastDonation).getTime() + GAP * 864e5).toLocaleDateString();
 const badge = g => `<span class="bg">${g}</span>`;
 const toast = m => { const t = $("#toast"); t.textContent = m; t.classList.add("on"); setTimeout(() => t.classList.remove("on"), 2800); };
+const fail = e => { console.error(e); toast(e.code == "permission-denied" ? "Permission denied. Make sure your email is verified, then sign out and back in. If it continues, republish firestore.rules." : e.message); };
 const inp = (n, l, t = "text", x = "") => `<label>${l}<input name="${n}" type="${t}" ${x}></label>`;
 const sel = (n, l, a, v = "") => `<label>${l}<select name="${n}" required><option value="">Select</option>${a.map(o => `<option ${o == v ? "selected" : ""}>${o}</option>`).join("")}</select></label>`;
 const tel = p => String(p || "").replace(/[^\d+]/g, "");
@@ -58,7 +59,7 @@ async function notify(title, body) {
 let me = null, prof = null, ready = false, unsub = [], alertSub = null, after = null, shown = {};
 const routes = { home, requests, donors, camps, me: account, learn };
 const needLogin = fn => { after = fn; $("#aerr").textContent = ""; $("#auth").showModal(); };
-const stream = (col, ord, cb) => unsub.push(onSnapshot(query(collection(db, col), orderBy(ord, ord == "date" ? "asc" : "desc"), limit(100)), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => toast(e.message)));
+const stream = (col, ord, cb) => unsub.push(onSnapshot(query(collection(db, col), orderBy(ord, ord == "date" ? "asc" : "desc"), limit(100)), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => fail(e)));
 const fillSignin = () => document.querySelectorAll("#si").forEach(b => b.onclick = () => needLogin(null));
 
 // ---------- auth + header ----------
@@ -96,7 +97,8 @@ function header() {
 onAuthStateChanged(auth, async u => {
   me = u; prof = null; shown = {}; alertSub?.(); alertSub = null;
   if (u) {
-    try { prof = (await getDoc(doc(db, "users", u.uid))).data() || null; } catch (e) { toast(e.message); }
+    try { await u.reload(); await u.getIdToken(true); } catch (e) { /* offline: keep cached token */ }
+    try { prof = (await getDoc(doc(db, "users", u.uid))).data() || null; } catch (e) { fail(e); }
     let first = true;
     alertSub = onSnapshot(query(collection(db, "requests"), orderBy("createdAt", "desc"), limit(20)), s => {
       if (!first) s.docChanges().forEach(c => {
@@ -143,7 +145,7 @@ app.onclick = async e => {
         await updateDoc(ref, { [f]: on ? arrayRemove(me.uid) : arrayUnion(me.uid) });
       } else if (a == "done") await updateDoc(ref, { status: "fulfilled" });
       else if (a == "del") { if (confirm("Delete this permanently?")) await deleteDoc(ref); }
-    } catch (err) { toast(err.message); }
+    } catch (err) { fail(err); }
   };
   if (a == "share") { const t = b.dataset.t, u = location.origin + location.pathname + "#requests"; return navigator.share ? navigator.share({ title: "Blood needed", text: t, url: u }) : (await navigator.clipboard.writeText(t + " " + u), toast("Link copied")); }
   me ? act() : needLogin(act);
@@ -196,7 +198,7 @@ function requests() {
       const r = await addDoc(collection(db, "requests"), { group: d.group, units: +d.units, urgency: d.urgency, city: d.city, needBy: d.needBy, ownerId: me.uid, status: "open", donors: [], createdAt: serverTimestamp() });
       await setDoc(doc(db, "requests", r.id, "private", "info"), { patient: d.patient, hospital: d.hospital, phone: d.phone, note: d.note });
       f.reset(); f.closest("details").open = false; toast("Request posted");
-    } catch (err) { toast(err.message); }
+    } catch (err) { fail(err); }
   };
   stream("requests", "createdAt", l => { all = l; draw(); });
 }
@@ -206,7 +208,7 @@ async function donors() {
   app.innerHTML = `<h2>Find donors</h2>${me ? "" : `<p class="panel">Names are shortened and phone numbers are hidden. <button class="link" id="si">Sign in</button> for full details.</p>`}
   <div class="panel row"><select id="dg" style="width:auto"><option value="">Any group</option>${opts(G)}</select><input id="dc" placeholder="City" style="width:auto"><label class="row"><input type="checkbox" id="dv"> Verified only</label><label class="row"><input type="checkbox" id="dr"> Include recently donated</label></div><div id="dl" class="grid">Loading…</div>`;
   let all = [];
-  try { all = (await getDocs(query(collection(db, "users"), where("available", "==", true), limit(300)))).docs.map(d => ({ id: d.id, ...d.data() })).filter(u => u.group); } catch (e) { toast(e.message); }
+  try { all = (await getDocs(query(collection(db, "users"), where("available", "==", true), limit(300)))).docs.map(d => ({ id: d.id, ...d.data() })).filter(u => u.group); } catch (e) { fail(e); }
   const draw = () => {
     const g = $("#dg").value, c = $("#dc").value.trim().toLowerCase(), r = $("#dr").checked, v = $("#dv").checked;
     const l = all.filter(u => (!g || TO[u.group].includes(g)) && (!c || (u.city || "").toLowerCase().includes(c)) && (r || eligible(u)) && (!v || u.verified)).sort((a, b) => (b.group == g) - (a.group == g) || !!b.verified - !!a.verified);
@@ -222,7 +224,7 @@ function camps() {
   <label>Details<textarea name="note" maxlength="300"></textarea></label><button class="btn">Publish camp</button></form></details>` : me ? `<p class="panel">Verify your email to organise a camp.</p>` : `<p class="panel">Want to organise or join a camp? <button class="link" id="si">Sign in</button></p>`}<div id="cl" class="grid"></div>`;
   if ($("#cf")) $("#cf").onsubmit = async e => {
     e.preventDefault(); const f = e.target, d = Object.fromEntries(new FormData(f));
-    try { const r = await addDoc(collection(db, "camps"), { title: d.title, date: d.date, city: d.city, ownerId: me.uid, going: [], createdAt: serverTimestamp() }); await setDoc(doc(db, "camps", r.id, "private", "info"), { place: d.place, note: d.note }); f.reset(); toast("Camp published"); } catch (err) { toast(err.message); }
+    try { const r = await addDoc(collection(db, "camps"), { title: d.title, date: d.date, city: d.city, ownerId: me.uid, going: [], createdAt: serverTimestamp() }); await setDoc(doc(db, "camps", r.id, "private", "info"), { place: d.place, note: d.note }); f.reset(); toast("Camp published"); } catch (err) { fail(err); }
   };
   stream("camps", "date", l => $("#cl").innerHTML = l.filter(c => c.date >= today()).map(c => {
     const g = me && (c.going || []).includes(me.uid), dd = `data-id="${c.id}" data-c="camps"`;
@@ -251,16 +253,16 @@ function account() {
       await setDoc(doc(db, "users", me.uid), pub, { merge: true });
       await setDoc(doc(db, "users", me.uid, "private", "info"), { phone: d.phone, email: me.email }, { merge: true });
       prof = { ...prof, ...pub }; header(); elig(); syncPush(); toast("Profile saved"); if (isNew) location.hash = "home";
-    } catch (err) { toast(err.message); }
+    } catch (err) { fail(err); }
   };
-  $("#nt").onclick = async () => { try { pushTok() ? await disablePush() : await enablePush(); $("#nt").textContent = pushTok() ? "Turn off push alerts" : "Turn on push alerts"; } catch (err) { toast(err.message); } };
+  $("#nt").onclick = async () => { try { pushTok() ? await disablePush() : await enablePush(); $("#nt").textContent = pushTok() ? "Turn off push alerts" : "Turn on push alerts"; } catch (err) { fail(err); } };
   $("#df").onsubmit = async e => {
     e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
     try {
       await addDoc(collection(db, "users", me.uid, "donations"), d);
       if (!prof?.lastDonation || d.date > prof.lastDonation) { await setDoc(doc(db, "users", me.uid), { lastDonation: d.date }, { merge: true }); prof = { ...prof, lastDonation: d.date }; elig(); }
       e.target.reset(); toast("Donation added");
-    } catch (err) { toast(err.message); }
+    } catch (err) { fail(err); }
   };
   let synced = -1;
   unsub.push(onSnapshot(query(collection(db, "users", me.uid, "donations"), orderBy("date", "desc")), s => {
