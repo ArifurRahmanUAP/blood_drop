@@ -13,20 +13,20 @@
 <body>
 <header>
   <a class="logo" href="#home">DropShare</a>
-  <nav><a href="#requests">Requests</a><a href="#donors">Donors</a><a href="#camps">Camps</a><a href="#learn">Learn</a><a href="#me">Profile</a></nav>
-  <button class="btn sm" id="login">Sign in</button><button class="btn sm ghost" id="logout" hidden>Sign out</button>
+  <nav><a href="#requests">Requests</a><a href="#donors">Donors</a><a href="#camps">Camps</a><a href="#learn">Learn</a><a href="#me" id="navme" hidden>Profile</a></nav>
+  <div id="acct" class="row"></div>
 </header>
 <main id="app"></main>
 <footer>Information here is general guidance. Medical staff make the final decision on whether you can donate.</footer>
 <dialog id="auth">
-  <form method="dialog" class="fm">
-    <h3>Sign in to DropShare</h3>
+  <form id="af" class="fm">
+    <h3>Sign in to see details</h3>
     <label>Email<input id="em" type="email" autocomplete="email"></label>
     <label>Password<input id="pw" type="password" autocomplete="current-password" minlength="6"></label>
     <p id="aerr" class="err" role="alert"></p>
-    <div class="row"><button class="btn" id="in" type="button">Sign in</button><button class="btn ghost" id="up" type="button">Create account</button></div>
+    <div class="row"><button class="btn" id="in">Sign in</button><button class="btn ghost" id="up" type="button">Create account</button></div>
     <button class="btn ghost" id="go" type="button">Continue with Google</button>
-    <div class="row"><button class="link" id="fp" type="button">Forgot password?</button><button class="link" value="cancel">Close</button></div>
+    <div class="row"><button class="link" id="fp" type="button">Forgot password?</button><button class="link" id="cl" type="button">Close</button></div>
   </form>
 </dialog>
 <div id="toast" role="status"></div>
