@@ -77,10 +77,13 @@ function banner() {
   $("#rs").onclick = async () => { try { await sendVerify(me); toast("Verification email sent. Check spam too."); } catch (e) { toast(errMsg(e)); } };
   $("#ck").onclick = async () => { await refreshVerified(); if (!me.emailVerified) toast("Not verified yet. Open the link in your email first."); };
 }
+const syncVerified = async () => { // mark the public profile as verified (rules only allow it when the email is verified)
+  if (me?.emailVerified && prof && !prof.verified) try { await setDoc(doc(db, "users", me.uid), { verified: true }, { merge: true }); prof.verified = true; } catch (e) { /* retried next time */ }
+};
 async function refreshVerified() {
   if (!me || me.emailVerified) return;
   try { await me.reload(); } catch (e) { return; }
-  if (me.emailVerified) { await me.getIdToken(true); header(); route(); toast("Email verified. Thank you!"); }
+  if (me.emailVerified) { await me.getIdToken(true); await syncVerified(); header(); route(); toast("Email verified. Thank you!"); }
 }
 addEventListener("focus", refreshVerified);
 function header() {
@@ -103,6 +106,7 @@ onAuthStateChanged(auth, async u => {
       first = false;
     }, () => {});
   }
+  await syncVerified();
   ready = true; header(); syncPush();
   if (u && !prof && location.hash != "#me") { location.hash = "me"; } else route();
   if (u && after) { const f = after; after = null; f(); }
@@ -121,7 +125,8 @@ app.innerHTML = `<p class="muted">Loading…</p>`;
 const detHTML = {
   requests: d => `<p><b>${esc(d.patient)}</b> at ${esc(d.hospital)}</p>${d.note ? `<p class="muted">${esc(d.note)}</p>` : ""}<div class="row">${contact(d.phone)}</div>`,
   camps: d => `<p><b>${esc(d.place)}</b></p>${d.note ? `<p class="muted">${esc(d.note)}</p>` : ""}`,
-  users: d => `<div class="row">${contact(d.phone)}</div>`
+  users: d => { const n = +d.donations || 0, t = [[10, "Hero"], [5, "Lifesaver"], [3, "Regular"], [1, "First drop"]].find(x => n >= x[0]);
+    return `<p>${n ? `<b>${n}</b> donation${n > 1 ? "s" : ""} logged <span class="badge">${t[1]}</span>` : "No donations logged yet"}</p><div class="row">${contact(d.phone)}</div>`; }
 };
 const detBtn = (c, id) => shown[id] ? `<div class="det">${shown[id]}</div>` : `<button class="btn sm ghost" data-a="det" data-c="${c}" data-id="${id}">${me ? (me.emailVerified ? "View details" : "Verify email to view details") : "Sign in to view details"}</button><div class="det"></div>`;
 app.onclick = async e => {
@@ -199,15 +204,15 @@ function requests() {
 // ---------- donors ----------
 async function donors() {
   app.innerHTML = `<h2>Find donors</h2>${me ? "" : `<p class="panel">Names are shortened and phone numbers are hidden. <button class="link" id="si">Sign in</button> for full details.</p>`}
-  <div class="panel row"><select id="dg" style="width:auto"><option value="">Any group</option>${opts(G)}</select><input id="dc" placeholder="City" style="width:auto"><label class="row"><input type="checkbox" id="dr"> Include recently donated</label></div><div id="dl" class="grid">Loading…</div>`;
+  <div class="panel row"><select id="dg" style="width:auto"><option value="">Any group</option>${opts(G)}</select><input id="dc" placeholder="City" style="width:auto"><label class="row"><input type="checkbox" id="dv"> Verified only</label><label class="row"><input type="checkbox" id="dr"> Include recently donated</label></div><div id="dl" class="grid">Loading…</div>`;
   let all = [];
   try { all = (await getDocs(query(collection(db, "users"), where("available", "==", true), limit(300)))).docs.map(d => ({ id: d.id, ...d.data() })).filter(u => u.group); } catch (e) { toast(e.message); }
   const draw = () => {
-    const g = $("#dg").value, c = $("#dc").value.trim().toLowerCase(), r = $("#dr").checked;
-    const l = all.filter(u => (!g || TO[u.group].includes(g)) && (!c || (u.city || "").toLowerCase().includes(c)) && (r || eligible(u))).sort((a, b) => (b.group == g) - (a.group == g));
-    $("#dl").innerHTML = l.map(u => `<article class="card"><div class="row">${badge(esc(u.group))}<h3>${esc(me ? u.name : (u.name || "Donor").split(" ")[0])}</h3></div><p>${esc(u.city)}<br><span class="muted">${eligible(u) ? "Ready to donate" : "Eligible again " + nextDate(u)}</span></p>${detBtn("users", u.id)}</article>`).join("") || `<p class="muted">No donors match. Try another city or include recently donated donors.</p>`;
+    const g = $("#dg").value, c = $("#dc").value.trim().toLowerCase(), r = $("#dr").checked, v = $("#dv").checked;
+    const l = all.filter(u => (!g || TO[u.group].includes(g)) && (!c || (u.city || "").toLowerCase().includes(c)) && (r || eligible(u)) && (!v || u.verified)).sort((a, b) => (b.group == g) - (a.group == g) || !!b.verified - !!a.verified);
+    $("#dl").innerHTML = l.map(u => `<article class="card"><div class="row">${badge(esc(u.group))}<h3>${esc(me ? u.name : (u.name || "Donor").split(" ")[0])}</h3>${u.verified ? `<span class="tag match" title="Email verified">✓ Verified</span>` : ""}</div><p>${esc(u.city)}<br><span class="muted">${eligible(u) ? "Ready to donate" : "Eligible again " + nextDate(u)}</span></p>${detBtn("users", u.id)}</article>`).join("") || `<p class="muted">No donors match. Try another city or include recently donated donors.</p>`;
   };
-  ["dg", "dc", "dr"].forEach(i => $("#" + i).oninput = draw); draw(); fillSignin();
+  ["dg", "dc", "dr", "dv"].forEach(i => $("#" + i).oninput = draw); draw(); fillSignin();
 }
 
 // ---------- camps ----------
@@ -234,14 +239,14 @@ function account() {
   <form id="pf" class="fm panel">${inp("name", "Full name", "text", `value="${esc(p.name)}" required maxlength=80`)}${sel("group", "Blood group", G, p.group)}${inp("city", "City", "text", `value="${esc(p.city)}" required maxlength=60`)}
   ${inp("phone", "Phone with country code", "tel", "required")}${inp("lastDonation", "Last donation", "date", `value="${esc(p.lastDonation)}" max="${today()}"`)}
   <label class="chk"><input type="checkbox" name="available" ${p.available !== false ? "checked" : ""}> Show me in donor search</label><p class="muted">Your phone is only shown to signed-in users who tap View details.</p><button class="btn">Save profile</button></form>
-  <div><div class="panel" id="elig"></div><div class="panel" id="stats">No donations logged yet.</div><button class="btn ghost" id="nt">${pushTok() ? "Turn off push alerts" : "Turn on push alerts"}</button></div></div>
+  <div><div class="panel" id="elig"></div><div class="panel">${me.emailVerified ? "✓ Your email is verified, so your donor profile shows a Verified badge." : "Verify your email to get a Verified badge on your donor profile."}</div><div class="panel" id="stats">No donations logged yet.</div><button class="btn ghost" id="nt">${pushTok() ? "Turn off push alerts" : "Turn on push alerts"}</button></div></div>
   <h3>Donation log</h3><form id="df" class="row panel">${inp("date", "Date", "date", `max="${today()}" required`)}${inp("place", "Where", "text", "required maxlength=100")}<button class="btn">Add donation</button></form><div id="log"></div>
   <h3>My requests</h3><div id="mine" class="grid"></div><h3>Requests I pledged</h3><div id="pled" class="grid"></div>`;
   priv("users", me.uid).then(d => { if ($("#pf")) $("#pf").phone.value = d.phone || ""; }).catch(() => {});
   const elig = () => { const q = prof || {}; $("#elig").innerHTML = !q.group ? "Save your profile to see eligibility." : eligible(q) ? "<b>You can donate today.</b>" : `<b>Eligible again ${nextDate(q)}</b><br>${GAP - days(q.lastDonation)} days to go`; }; elig();
   $("#pf").onsubmit = async e => {
     e.preventDefault(); const f = e.target, d = Object.fromEntries(new FormData(f)), isNew = !prof;
-    const pub = { name: d.name, group: d.group, city: d.city, lastDonation: d.lastDonation, available: f.available.checked };
+    const pub = { name: d.name, group: d.group, city: d.city, lastDonation: d.lastDonation, available: f.available.checked, verified: !!me.emailVerified };
     try {
       await setDoc(doc(db, "users", me.uid), pub, { merge: true });
       await setDoc(doc(db, "users", me.uid, "private", "info"), { phone: d.phone, email: me.email }, { merge: true });
@@ -257,8 +262,10 @@ function account() {
       e.target.reset(); toast("Donation added");
     } catch (err) { toast(err.message); }
   };
+  let synced = -1;
   unsub.push(onSnapshot(query(collection(db, "users", me.uid, "donations"), orderBy("date", "desc")), s => {
     const l = s.docs.map(d => d.data()), n = l.length, tiers = [[1, "First drop"], [3, "Regular"], [5, "Lifesaver"], [10, "Hero"]];
+    if (n !== synced) { synced = n; setDoc(doc(db, "users", me.uid, "private", "info"), { donations: n }, { merge: true }).catch(() => {}); } // shown to verified members in View details
     if (n) $("#stats").innerHTML = `<b>${n}</b> donation${n > 1 ? "s" : ""}, up to <b>${n * 3}</b> lives helped<br>${tiers.filter(t => n >= t[0]).map(t => `<span class="badge">${t[1]}</span>`).join("")}`;
     $("#log").innerHTML = l.map(d => `<p class="card">${new Date(d.date + "T00:00").toLocaleDateString()} · ${esc(d.place)}</p>`).join("");
   }));
