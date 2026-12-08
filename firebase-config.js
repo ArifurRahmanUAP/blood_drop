@@ -11,3 +11,4 @@ const firebaseConfig = {
 };
 
 export default firebaseConfig;
+export const vapidKey = "BC70tH9Y6xRiJ5wOa0lTa-jjXkCcA5mpEmJvMVTkMnfZB-ZkgdbrWi87divCiyqq2lYYQoudbAVQ48Ryc3DtLow";
