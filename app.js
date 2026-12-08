@@ -1,7 +1,7 @@
 import * as C from "./firebase-config.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, signOut, sendPasswordResetEmail, sendEmailVerification } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, query, where, orderBy, limit, onSnapshot, arrayUnion, arrayRemove, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, query, where, orderBy, limit, onSnapshot, arrayUnion, arrayRemove, serverTimestamp, getCountFromServer } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 import { getMessaging, getToken, deleteToken, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
 import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-functions.js";
@@ -157,6 +157,7 @@ function home() {
   const p = prof, first = (p?.name || me?.displayName || "").split(" ")[0];
   app.innerHTML = `<section>${me ? `<h1>Hi ${esc(first || "there")}.</h1><p class="muted">${!p ? `Finish your profile to get matched with requests. <a href="#me">Set up profile</a>` : eligible(p) ? `You are ${esc(p.group)} and ready to donate.` : `You are ${esc(p.group)}. You can donate again on ${nextDate(p)}.`}</p>` : `<h1>Know your type. Find who needs it.</h1><p class="muted">Browse freely. Sign in to see contact details and pledge.</p><button class="btn" id="si">Sign in or join</button>`}
   <div class="chips" id="chips">${G.map(g => `<button data-g="${g}">${g}</button>`).join("")}</div><div class="panel" id="compat">Pick a group above.</div></section>
+  <div class="stats" id="hs"></div>
   <div class="bar"><h2>Open requests</h2><a href="#requests">See all</a></div><div id="urgent" class="grid"></div>`;
   $("#chips").onclick = e => {
     const g = e.target.dataset.g; if (!g) return;
@@ -164,7 +165,16 @@ function home() {
     $("#compat").innerHTML = `${badge(g)} can give to ${TO[g].map(badge).join(" ")}<br>${badge(g)} can receive from ${FROM(g).map(badge).join(" ")}`;
   };
   if (p?.group) $(`#chips [data-g="${p.group}"]`).click();
+  loadStats();
   stream("requests", "createdAt", l => $("#urgent").innerHTML = l.filter(r => r.status == "open").sort(rs).slice(0, 6).map(reqCard).join("") || `<p class="muted">No open requests right now.</p>`);
+}
+
+async function loadStats() { // counts come from Firestore aggregation queries, so no documents are downloaded
+  const c = q => getCountFromServer(q).then(s => s.data().count).catch(() => "–");
+  const U = collection(db, "users"), R = collection(db, "requests");
+  const [donors, ver, open, done, camps] = await Promise.all([c(U), c(query(U, where("verified", "==", true))), c(query(R, where("status", "==", "open"))), c(query(R, where("status", "==", "fulfilled"))), c(query(collection(db, "camps"), where("date", ">=", today())))]);
+  const el = $("#hs"); if (!el) return;
+  el.innerHTML = [[donors, "Registered donors"], [ver, "Verified donors"], [open, "Open requests"], [done, "Requests fulfilled"], [camps, "Upcoming camps"]].map(x => `<div class="stat"><b>${x[0]}</b><span>${x[1]}</span></div>`).join("");
 }
 
 // ---------- requests ----------
