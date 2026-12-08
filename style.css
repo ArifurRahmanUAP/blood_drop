@@ -51,3 +51,4 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid var(--line);pad
 .tag.match{background:#cfe9d4;color:#12391c}
 @media(prefers-color-scheme:dark){.tag.match{background:#1f4a2a;color:#d6f3dc}}
 @media(max-width:560px){.nm{display:none}}
+.btn:disabled{opacity:.45;cursor:not-allowed}
