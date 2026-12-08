@@ -1,8 +1,10 @@
-import cfg from "./firebase-config.js";
+import * as C from "./firebase-config.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, query, where, orderBy, limit, onSnapshot, arrayUnion, arrayRemove, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
+import { getMessaging, getToken, deleteToken, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
+const cfg = C.default, vapidKey = C.vapidKey;
 const fb = initializeApp(cfg), auth = getAuth(fb), db = getFirestore(fb);
 const $ = s => document.querySelector(s), app = $("#app");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -25,10 +27,26 @@ const same = (a, b) => a && b && a.trim().toLowerCase() == b.trim().toLowerCase(
 const priv = async (c, id) => (await getDoc(doc(db, c, id, "private", "info"))).data() || {};
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+const pushTok = () => { try { return localStorage.getItem("pushToken"); } catch (e) { return null; } };
+const syncPush = async () => { const t = pushTok(); if (t && me && prof?.group) await setDoc(doc(db, "pushTokens", t), { uid: me.uid, group: prof.group, city: prof.city || "", updatedAt: serverTimestamp() }).catch(() => {}); };
+async function enablePush() {
+  if (!vapidKey) return toast("Add your vapidKey to firebase-config.js first.");
+  if (!prof?.group) return toast("Save your profile with a blood group first.");
+  if (!("Notification" in window) || !(await isSupported())) return toast("Push isn't supported here. On iPhone, add the site to your Home Screen first.");
+  if ((await Notification.requestPermission()) != "granted") return toast("Notifications were not allowed.");
+  const reg = await navigator.serviceWorker.register("sw.js"); await navigator.serviceWorker.ready;
+  localStorage.setItem("pushToken", await getToken(getMessaging(fb), { vapidKey, serviceWorkerRegistration: reg }));
+  await syncPush(); toast("Push alerts are on for this device.");
+}
+async function disablePush() {
+  const t = pushTok();
+  if (t) { await deleteDoc(doc(db, "pushTokens", t)).catch(() => {}); await deleteToken(getMessaging(fb)).catch(() => {}); localStorage.removeItem("pushToken"); }
+  toast("Push alerts are off.");
+}
 // In-app toast always; system notification too when permission is granted (works on phones via the service worker).
 async function notify(title, body) {
   toast(`${title}: ${body}`);
-  if (!("Notification" in window) || Notification.permission != "granted") return;
+  if (!("Notification" in window) || Notification.permission != "granted" || pushTok()) return; // push already shows it
   try { const reg = await navigator.serviceWorker?.getRegistration(); reg ? reg.showNotification(title, { body, icon: "" }) : new Notification(title, { body }); } catch (e) { /* ignore */ }
 }
 
@@ -52,7 +70,7 @@ function header() {
   if (!me) { el.innerHTML = `<button class="btn sm" id="login">Sign in</button>`; $("#login").onclick = () => needLogin(null); return; }
   const n = prof?.name || me.displayName || me.email;
   el.innerHTML = `<a class="who" href="#me" title="My profile"><span class="av">${esc(n[0].toUpperCase())}</span><span class="nm">${esc(n.split(" ")[0])}</span>${prof?.group ? badge(esc(prof.group)) : ""}</a><button class="btn sm ghost" id="logout">Sign out</button>`;
-  $("#logout").onclick = async () => { await signOut(auth); location.hash = "home"; toast("Signed out"); };
+  $("#logout").onclick = async () => { const t = pushTok(); if (t) await deleteDoc(doc(db, "pushTokens", t)).catch(() => {}); await signOut(auth); location.hash = "home"; toast("Signed out"); };
 }
 onAuthStateChanged(auth, async u => {
   me = u; prof = null; shown = {}; alertSub?.(); alertSub = null;
@@ -67,7 +85,7 @@ onAuthStateChanged(auth, async u => {
       first = false;
     }, () => {});
   }
-  ready = true; header();
+  ready = true; header(); syncPush();
   if (u && !prof && location.hash != "#me") { location.hash = "me"; } else route();
   if (u && after) { const f = after; after = null; f(); }
 });
@@ -197,7 +215,7 @@ function account() {
   <form id="pf" class="fm panel">${inp("name", "Full name", "text", `value="${esc(p.name)}" required maxlength=80`)}${sel("group", "Blood group", G, p.group)}${inp("city", "City", "text", `value="${esc(p.city)}" required maxlength=60`)}
   ${inp("phone", "Phone with country code", "tel", "required")}${inp("lastDonation", "Last donation", "date", `value="${esc(p.lastDonation)}" max="${today()}"`)}
   <label class="chk"><input type="checkbox" name="available" ${p.available !== false ? "checked" : ""}> Show me in donor search</label><p class="muted">Your phone is only shown to signed-in users who tap View details.</p><button class="btn">Save profile</button></form>
-  <div><div class="panel" id="elig"></div><div class="panel" id="stats">No donations logged yet.</div><button class="btn ghost" id="nt">Alert me about critical requests</button></div></div>
+  <div><div class="panel" id="elig"></div><div class="panel" id="stats">No donations logged yet.</div><button class="btn ghost" id="nt">${pushTok() ? "Turn off push alerts" : "Turn on push alerts"}</button></div></div>
   <h3>Donation log</h3><form id="df" class="row panel">${inp("date", "Date", "date", `max="${today()}" required`)}${inp("place", "Where", "text", "required maxlength=100")}<button class="btn">Add donation</button></form><div id="log"></div>
   <h3>My requests</h3><div id="mine" class="grid"></div><h3>Requests I pledged</h3><div id="pled" class="grid"></div>`;
   priv("users", me.uid).then(d => { if ($("#pf")) $("#pf").phone.value = d.phone || ""; }).catch(() => {});
@@ -208,15 +226,10 @@ function account() {
     try {
       await setDoc(doc(db, "users", me.uid), pub, { merge: true });
       await setDoc(doc(db, "users", me.uid, "private", "info"), { phone: d.phone, email: me.email }, { merge: true });
-      prof = { ...prof, ...pub }; header(); elig(); toast("Profile saved"); if (isNew) location.hash = "home";
+      prof = { ...prof, ...pub }; header(); elig(); syncPush(); toast("Profile saved"); if (isNew) location.hash = "home";
     } catch (err) { toast(err.message); }
   };
-  $("#nt").onclick = async () => {
-    if (!("Notification" in window)) return toast("This browser can't show system notifications. You'll still see alerts inside the site while it's open.");
-    if (Notification.permission == "denied") return toast("Notifications are blocked. Allow them in your browser's site settings, then try again.");
-    const p = await Notification.requestPermission();
-    p == "granted" ? notify("Alerts are on", "You will be told about critical requests that match your blood group.") : toast("Alerts were not allowed.");
-  };
+  $("#nt").onclick = async () => { try { pushTok() ? await disablePush() : await enablePush(); $("#nt").textContent = pushTok() ? "Turn off push alerts" : "Turn on push alerts"; } catch (err) { toast(err.message); } };
   $("#df").onsubmit = async e => {
     e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
     try {
