@@ -52,3 +52,4 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid var(--line);pad
 @media(prefers-color-scheme:dark){.tag.match{background:#1f4a2a;color:#d6f3dc}}
 @media(max-width:560px){.nm{display:none}}
 .btn:disabled{opacity:.45;cursor:not-allowed}
+#vbar{background:var(--straw);padding:.6rem 1rem;text-align:center;font-size:.95rem}
