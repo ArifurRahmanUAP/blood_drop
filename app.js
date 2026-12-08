@@ -4,8 +4,13 @@ import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWith
 import { getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, query, where, orderBy, limit, onSnapshot, arrayUnion, arrayRemove, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 import { getMessaging, getToken, deleteToken, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
+import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-functions.js";
 const cfg = C.default, vapidKey = C.vapidKey;
 const fb = initializeApp(cfg), auth = getAuth(fb), db = getFirestore(fb);
+async function sendVerify(u) { // branded email via Cloud Function; falls back to Firebase's default email
+  try { await httpsCallable(getFunctions(fb, "us-central1"), "sendVerification")(); }
+  catch (e) { if (e.code == "functions/resource-exhausted") throw e; await sendEmailVerification(u, { url: location.origin + location.pathname }); }
+}
 const $ = s => document.querySelector(s), app = $("#app");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const G = ["O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"];
@@ -60,7 +65,7 @@ const fillSignin = () => document.querySelectorAll("#si").forEach(b => b.onclick
 const errMsg = e => ({ "auth/invalid-credential": "Wrong email or password.", "auth/email-already-in-use": "That email already has an account. Sign in instead.", "auth/weak-password": "Use at least 6 characters.", "auth/invalid-email": "Enter a valid email.", "auth/too-many-requests": "Too many attempts. Wait a few minutes and try again.", "auth/missing-password": "Enter your password.", "auth/popup-closed-by-user": "Sign-in was cancelled.", "auth/unauthorized-domain": "Add this site's domain under Firebase → Authentication → Settings → Authorized domains." }[e.code] || e.message);
 const run = async f => { try { await f(); $("#auth").close(); } catch (e) { $("#aerr").textContent = errMsg(e); } };
 $("#af").onsubmit = e => { e.preventDefault(); run(() => signInWithEmailAndPassword(auth, $("#em").value, $("#pw").value)); };
-$("#up").onclick = () => run(async () => { const c = await createUserWithEmailAndPassword(auth, $("#em").value, $("#pw").value); await sendEmailVerification(c.user, { url: location.origin + location.pathname }); toast("Verification email sent. Check your inbox and spam folder."); });
+$("#up").onclick = () => run(async () => { const c = await createUserWithEmailAndPassword(auth, $("#em").value, $("#pw").value); await sendVerify(c.user); toast("Verification email sent. Check your inbox and spam folder."); });
 $("#go").onclick = () => run(() => signInWithPopup(auth, new GoogleAuthProvider()));
 $("#cl").onclick = () => { after = null; $("#auth").close(); };
 $("#fp").onclick = async () => { try { await sendPasswordResetEmail(auth, $("#em").value); $("#aerr").textContent = "Reset email sent."; } catch (e) { $("#aerr").textContent = "Enter your email first."; } };
@@ -69,7 +74,7 @@ function banner() {
   const b = $("#vbar"); if (!me || me.emailVerified) { b.hidden = true; return; }
   b.hidden = false;
   b.innerHTML = `Verify your email to see contact details and post requests. We sent a link to <b>${esc(me.email)}</b>. <button class="link" id="rs">Resend</button> <button class="link" id="ck">I've verified</button>`;
-  $("#rs").onclick = async () => { try { await sendEmailVerification(me, { url: location.origin + location.pathname }); toast("Verification email sent. Check spam too."); } catch (e) { toast(errMsg(e)); } };
+  $("#rs").onclick = async () => { try { await sendVerify(me); toast("Verification email sent. Check spam too."); } catch (e) { toast(errMsg(e)); } };
   $("#ck").onclick = async () => { await refreshVerified(); if (!me.emailVerified) toast("Not verified yet. Open the link in your email first."); };
 }
 async function refreshVerified() {
