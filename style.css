@@ -53,3 +53,8 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid var(--line);pad
 @media(max-width:560px){.nm{display:none}}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 #vbar{background:var(--straw);padding:.6rem 1rem;text-align:center;font-size:.95rem}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:.6rem;margin:1.2rem 0}
+.stats:empty{display:none}
+.stat{background:var(--straw);border-radius:12px;padding:.8rem 1rem}
+.stat b{display:block;font:800 2rem "Bricolage Grotesque",sans-serif;color:var(--deep);line-height:1.1}
+.stat span{font-size:.85rem}
